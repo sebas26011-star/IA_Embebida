@@ -106,6 +106,49 @@ CONFIGS: dict[str, dict] = {
     # Baseline provisto (y teacher para KD).
     "resnet56": resnet_cifar(9),
     "resnet20": resnet_cifar(3),
+    # Punto de partida para la campaña de compresión. No son modelos
+    # "certificados": cada uno debe pasar por evaluar.py para comprobar la
+    # métrica int8 oficial. Los canales tempranos se mantienen bajos porque
+    # a 32x32 son los que más afectan MACs y pico de activaciones.
+    "candidato_bronce": {
+        "stem": (16, 1),
+        "stages": [
+            ("dws", 16, 2, 1, 1),
+            ("dws", 32, 2, 2, 1),
+            ("dws", 64, 2, 2, 1),
+        ],
+        "head": 96,
+    },
+    "candidato_plata": {
+        "stem": (12, 1),
+        "stages": [
+            ("dws", 12, 1, 1, 1),
+            ("dws", 24, 2, 2, 1),
+            ("dws", 40, 2, 2, 1),
+        ],
+        "head": 64,
+    },
+    "candidato_oro": {
+        "stem": (8, 1),
+        "stages": [
+            ("dws", 8, 1, 1, 1),
+            ("dws", 16, 1, 2, 1),
+            ("dws", 24, 1, 2, 1),
+        ],
+        "head": 32,
+    },
+    # Conserva sólo 8 canales a 32x32 (pico de 16 KB), pero concentra
+    # capacidad después de reducir la resolución, donde es mucho más barata.
+    "candidato_oro_capaz": {
+        "stem": (7, 1),
+        "stages": [
+            ("dws", 7, 2, 1, 1),
+            ("dws", 16, 2, 2, 1),
+            ("dws", 32, 3, 2, 1),
+            ("dws", 64, 2, 2, 1),
+        ],
+        "head": 128,
+    },
 }
 
 

@@ -37,10 +37,17 @@ def _descargar_npz(root: Path) -> Path:
     """Baja CIFAR-100 (mirror de Hugging Face, mucho más rápido que el sitio de
     Toronto) y lo guarda como cifar100.npz en el cache compartido."""
     import io
+    import ssl
     import urllib.request
 
+    import certifi
     import pyarrow.parquet as pq
     from PIL import Image
+
+    # El Python instalador de macOS a veces no encuentra el almacén de CAs
+    # del sistema. Usar el bundle de certifi vuelve reproducible la descarga
+    # en macOS, Linux y entornos virtuales.
+    ssl._create_default_https_context = lambda: ssl.create_default_context(cafile=certifi.where())
 
     destino = root / "cifar100.npz"
     if destino.exists():

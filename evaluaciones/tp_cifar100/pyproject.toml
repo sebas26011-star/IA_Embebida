@@ -10,6 +10,7 @@ dependencies = [
     "tqdm>=4.65.0",
     "pyarrow>=14.0",
     "pillow>=10.0",
+    "certifi>=2024.0",
     "onnx>=1.14.0",
     "onnxscript>=0.7.0",
     "onnxsim>=0.4.36",

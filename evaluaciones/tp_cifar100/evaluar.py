@@ -85,6 +85,14 @@ N_CALIB = 512
 # ---------------------------------------------------------------------------
 
 def simplificar(modelo: onnx.ModelProto) -> onnx.ModelProto:
+    # En macOS ARM, algunas combinaciones de onnx/onnxsim pueden terminar el
+    # proceso con SIGSEGV dentro de la extensión C++ (no es una excepción que
+    # Python pueda capturar). La simplificación es una optimización, no una
+    # condición de evaluación: shape_inference y el resto del evaluador
+    # funcionan también sobre el ONNX exportado originalmente.
+    if sys.platform == "darwin":
+        print("[WARN] omito onnxsim en macOS para evitar un crash nativo; uso el grafo original")
+        return modelo
     try:
         from onnxsim import simplify
         m, ok = simplify(modelo)
@@ -240,6 +248,14 @@ def silencio(activo: bool = True):
 
 def cuantizar(ruta_onnx: Path, ruta_espdl: Path, calib: list, device: str):
     from esp_ppq.api import espdl_quantize_onnx
+    if sys.platform == "darwin":
+        # esp-ppq vuelve a llamar a onnxsim internamente. En macOS ARM esa
+        # extensión C++ puede abortar el intérprete con SIGSEGV, incluso si el
+        # evaluador ya omitió su propia simplificación. Sustituimos sólo esa
+        # optimización por una operación identidad: la cuantización trabaja
+        # perfectamente con el ONNX exportado por PyTorch.
+        import esp_ppq.api.espdl_interface as espdl_interface
+        espdl_interface.simplify = lambda modelo: (modelo, True)
     graph = espdl_quantize_onnx(
         onnx_import_file=str(ruta_onnx),
         espdl_export_file=str(ruta_espdl),
