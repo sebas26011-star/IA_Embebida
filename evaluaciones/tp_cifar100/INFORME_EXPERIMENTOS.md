@@ -181,18 +181,156 @@ consciente del entrenamiento (QAT). Hay 5,2 KB de margen hasta el límite de
 pesos, 0,96 M MACs y 2 KB de activaciones, pero no conviene ampliar el modelo
 antes de reducir la brecha float→int8.
 
-## Próximo experimento — QAT sobre `candidato_oro_capaz`
+## Experimento 4 — QAT sobre `candidato_oro_capaz` (`oro_capaz_qat`, 30 épocas)
 
-Se añadirá una fase de entrenamiento consciente de cuantización sobre esta
-arquitectura. El objetivo es recuperar al menos 5,73 puntos de accuracy int8
-sin modificar su estructura, manteniendo las métricas físicas ya conseguidas.
+### Estrategia de cuantización consciente del entrenamiento
+
+Al inspeccionar la configuración `ESPDL_S3_INT8` de `esp-ppq`, se verificó que el
+cuantizador objetivo aplica **cuantización simétrica int8 (`[-128, 127]`) por
+tensor con escala potencia de 2 (`2^k`)** tanto en pesos como en activaciones
+(calibradas con KL), además de fusionar `Conv + BatchNorm`.
+
+Se implementó en [`qat.py`](qat.py) un esquema de QAT alineado con ese hardware:
+
+1. Fusión previa de `Conv2d + BatchNorm2d` en `Conv2d` con `bias=True` a partir
+   del checkpoint entrenado `oro_capaz.pth`.
+2. *Fake-quantization* simétrica int8 con escala potencia de 2 y estimador
+   *Straight-Through* (STE) en pesos de `Conv2d` y `Linear`.
+3. Observadores EMA (`momentum=0,05`) de rango máximo absoluto + *fake-quant*
+   PoT int8 en las activaciones de entrada de cada capa cuantizable.
+4. Recorte de norma de gradientes (`max_norm=1,0`) y guardado del mejor
+   checkpoint de validación simulada.
+
+### Entrenamiento
+
+- Inicializado desde `salidas/campania/oro_capaz.pth` (52,56 % float,
+  46,27 % int8).
+- 30 épocas con KD (`baseline_resnet56.pth`, `alpha=0,9`, `T=4`), `lr=0,002`,
+  `wd=1e-4`, `batch=128`, `OneCycleLR`, en MPS (758 s, ~12,6 min).
+- La validación simulada PoT int8 subió de **44,52 %** (inicial) a **51,36 %**
+  (época 30).
+
+### Resultados oficiales
+
+| Métrica | Resultado | Meta Oro |
+|---|---:|---:|
+| Pesos `.espdl` | 59,2 KB | ≤64 KB |
+| MACs | 1,04 M | ≤2 M |
+| Pico de activaciones | 14,0 KB | ≤16 KB |
+| Accuracy float | 50,80 % | — |
+| Accuracy int8 | **51,98 %** | ≥52,00 % |
+| Score | 0,0353 | menor es mejor |
+
+### Interpretación
+
+QAT recuperó **+5,71 puntos** de accuracy int8 respecto de PTQ (46,27 % →
+51,98 %), quedando a sólo **0,02 %** (2 imágenes de test) del umbral oficial de
+Oro, sin modificar la arquitectura ni superar los límites de memoria o MACs.
+Como la validación seguía en ascenso en la época 30, se lanza una corrida más
+larga (50 épocas, `lr=0,003`) para superar holgadamente el 52,00 %.
+
+## Experimento 5 — QAT extendido (`oro_capaz_qat50`, 50 épocas)
+
+### Entrenamiento
+
+- Misma inicialización (`oro_capaz.pth`) y receta QAT + KD que el experimento 4,
+  ampliada a 50 épocas con `lr=0,003` y `wd=1e-4` en MPS (1.234 s, ~20,5 min).
+- La validación simulada PoT int8 alcanzó **51,64 %** en la época 50.
+
+### Resultados oficiales
+
+| Métrica | Resultado | Meta Oro |
+|---|---:|---:|
+| Pesos `.espdl` | 59,2 KB | ≤64 KB |
+| MACs | 1,04 M | ≤2 M |
+| Pico de activaciones | 14,0 KB | ≤16 KB |
+| Accuracy float | 50,92 % | — |
+| Accuracy int8 | **51,60 %** | ≥52,00 % |
+| Score | 0,0353 | menor es mejor |
+
+### Interpretación
+
+Aunque la validación y el accuracy float mejoraron ligeramente respecto del
+experimento 4, el accuracy int8 oficial en test quedó en **51,60 %** (0,38
+puntos por debajo del 51,98 % de 30 épocas). Esto indica que `candidato_oro_capaz`
+con 32.986 parámetros está muy cerca de su techo bajo cuantización PoT int8 por
+tensor (~51,6–52,0 %). Para certificar Oro con margen sin depender de variación
+entre semillas, conviene aprovechar el presupuesto libre restante (4,8 KB de
+`.espdl`, 0,96 M MACs y 2 KB de activaciones) o entrenar desde cero con QAT en las
+últimas épocas.
+
+## Experimento 6 — `candidato_plata`
+
+### Arquitectura y entrenamiento
+
+- Stem de 12 canales; tres bloques depthwise separables (`dws`) con canales
+  12→24→40; cabeza 1×1 de 64 canales.
+- 14.616 parámetros PyTorch (14.288 en el grafo ONNX); misma receta de SGD,
+  augmentation y KD (`baseline_resnet56.pth`, `alpha=0,9`, `T=4`) que los
+  experimentos anteriores.
+- 200 épocas, batch 128, semilla 0 y MPS. Duración: 6.201 s (~103 min);
+  validación final: 48,58 %.
+
+### Resultados oficiales
+
+| Métrica | Resultado | Meta Plata |
+|---|---:|---:|
+| Pesos `.espdl` | 31,0 KB | ≤128 KB |
+| MACs | 1,26 M | ≤8 M |
+| Pico de activaciones | 24,0 KB | ≤24 KB |
+| Accuracy float | 48,61 % | — |
+| Accuracy int8 | **44,56 %** | ≥62,00 % |
+| Score | 0,0213 | menor es mejor |
+
+### Interpretación
+
+`candidato_plata` cumple con holgura el presupuesto de pesos (31,0 KB vs.
+128 KB) y de cómputo (1,26 M vs. 8 M MACs), y ajusta exactamente al límite de
+activaciones de Plata (24,0 KB). Sin embargo, con sólo 14,6 K parámetros su
+capacidad es insuficiente para alcanzar el 62 % exigido en Plata, y además
+sufre una caída de **4,05 puntos** al cuantizar a int8 (48,61 % → 44,56 %).
+
+## Resumen comparativo global
+
+| Experimento | Modelo | Parámetros | Pesos `.espdl` | MACs | Pico RAM | Float | Int8 (sim) | Score |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 0 | `baseline_resnet56` | 859.492 | 949,0 KB | 125,75 M | 48,0 KB | — | 71,83 % | — |
+| 1 | `bronce` | 27.076 | 45,5 KB | 2,62 M | 32,0 KB | 55,52 % | 53,39 % | 0,0344 |
+| 2 | `oro` | 5.388 | 17,1 KB | 0,50 M | 16,0 KB | 31,87 % | 30,72 % | 0,0110 |
+| 3 | `oro_capaz` | 32.986 | 58,8 KB | 1,04 M | 14,0 KB | 52,56 % | 46,27 % | 0,0351 |
+| 4 | `oro_capaz_qat` (30 ép.) | 32.986 | 59,2 KB | 1,04 M | 14,0 KB | 50,80 % | **51,98 %** | 0,0353 |
+| 5 | `oro_capaz_qat50` (50 ép.) | 32.986 | 59,2 KB | 1,04 M | 14,0 KB | 50,92 % | 51,60 % | 0,0353 |
+| 6 | `plata` | 14.288 | 31,0 KB | 1,26 M | 24,0 KB | 48,61 % | 44,56 % | 0,0213 |
+
+## Conclusiones generales
+
+1. **Presupuesto de memoria vs. capacidad:** reducir canales tempranos a 32×32
+   controla el pico de activaciones (14–24 KB), mientras que concentrar canales
+   tras los *downsamplings* (`candidato_oro_capaz`) permite llegar a ~52,5 %
+   float dentro de 64 KB y 2 M MACs. En cambio, modelos muy pequeños como
+   `candidato_oro` (5,4 K) o `candidato_plata` (14,3 K) quedan lejos de las
+   metas de accuracy de sus respectivos niveles.
+2. **Cuantización en ESP32-S3 (`esp-ppq`):** al usar cuantización simétrica int8
+   por tensor con escala potencia de 2 (`2^k`), las capas *depthwise
+   separable* sufren caídas importantes bajo PTQ (hasta 6,29 puntos en
+   `oro_capaz` y 4,05 puntos en `plata`).
+3. **Impacto de QAT:** el entrenamiento consciente de cuantización alineado con
+   `ESPDL_S3_INT8` (`qat.py`) recuperó **+5,71 puntos** de accuracy int8 en
+   `oro_capaz_qat` (46,27 % → **51,98 %**), quedando a sólo 0,02 % del nivel Oro.
 
 ## Comandos reproducibles
 
 ```bash
-# Entrenar y obtener sólo MACs/RAM de Oro.
-uv run python campania.py --modo rapido --epocas 200 --niveles oro
+# Entrenar y evaluar candidato_plata (modo completo oficial).
+uv run python campania.py --modo completo --epocas 200 --niveles plata
 
 # Evaluación oficial del ONNX ya entrenado, sin repetir entrenamiento.
-uv run python campania.py --modo completo --solo-evaluar --niveles oro
+uv run python campania.py --modo completo --solo-evaluar --niveles plata oro_capaz
+
+# Fine-tuning QAT desde oro_capaz.pth y evaluación oficial.
+uv run python entrenar.py candidato_oro_capaz --resume salidas/campania/oro_capaz.pth \
+  --qat --epocas 30 --lr 0.002 --wd 1e-4 --teacher baseline_resnet56.pth \
+  --nombre oro_capaz_qat --salidas salidas/campania
+PYTHONHASHSEED=0 uv run python evaluar.py salidas/campania/oro_capaz_qat.onnx \
+  --json salidas/campania/oro_capaz_qat.metricas.json --device cpu
 ```
