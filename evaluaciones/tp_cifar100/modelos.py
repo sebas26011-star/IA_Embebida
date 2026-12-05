@@ -149,6 +149,17 @@ CONFIGS: dict[str, dict] = {
         ],
         "head": 128,
     },
+    # Aprovecha el margen restante de Oro (~63.0 KB .espdl, 1.22 M MACs, 14 KB pico).
+    "candidato_oro_v2": {
+        "stem": (7, 1),
+        "stages": [
+            ("dws", 7, 2, 1, 1),
+            ("dws", 20, 2, 2, 1),
+            ("dws", 40, 3, 2, 1),
+            ("dws", 68, 2, 2, 1),
+        ],
+        "head": 128,
+    },
 }
 
 

@@ -290,47 +290,82 @@ activaciones de Plata (24,0 KB). Sin embargo, con sólo 14,6 K parámetros su
 capacidad es insuficiente para alcanzar el 62 % exigido en Plata, y además
 sufre una caída de **4,05 puntos** al cuantizar a int8 (48,61 % → 44,56 %).
 
+## Experimento 7 — `candidato_oro_v2` (PTQ y QAT — **Cumple Oro**)
+
+### Arquitectura y entrenamiento
+
+- Stem de 7 canales; bloques depthwise separables (`dws`) con canales
+  7→20→40→68; cabeza 1×1 de 128 canales.
+- Diseñada para aprovechar el margen restante de Oro respecto de
+  `candidato_oro_capaz` (37.404 parámetros PyTorch; 36.710 en ONNX).
+- **Fase 1 (FP32 + KD):** 200 épocas, `batch=128`, `seed=0`, KD desde
+  `baseline_resnet56.pth` (`alpha=0,9`, `T=4`), en MPS (4.312 s, ~72 min;
+  validación final: 56,20 %).
+- **Fase 2 (QAT + KD):** 30 épocas desde `oro_v2.pth`, `lr=0,002`, `wd=1e-4`,
+  en MPS (795 s, ~13,3 min; validación simulada PoT int8 final: 55,72 %).
+
+### Resultados oficiales
+
+| Métrica | `oro_v2` (PTQ) | `oro_v2_qat` (QAT) | Meta Oro |
+|---|---:|---:|---:|
+| Pesos `.espdl` | 62,9 KB | **63,3 KB** | ≤64,0 KB |
+| MACs | 1,22 M | **1,22 M** | ≤2,00 M |
+| Pico de activaciones | 14,0 KB | **14,0 KB** | ≤16,0 KB |
+| Accuracy float | 56,67 % | 55,37 % | — |
+| Accuracy int8 (sim) | 51,80 % | **55,87 %** | ≥52,00 % |
+| Nivel cumplido | ninguno | **Oro** | Oro |
+| Score | 0,0380 | 0,0382 | menor es mejor |
+
+### Interpretación
+
+Con sólo +3.724 parámetros adicionales en las etapas intermedias (16×16, 8×8 y
+4×4), `candidato_oro_v2` elevó su accuracy float a 56,67 % manteniendo el pico de
+activaciones en 14,0 KB. Bajo PTQ perdió 4,87 puntos (51,80 % int8), quedando a
+0,20 % de Oro; tras 30 épocas de QAT recuperó **+4,07 puntos** en int8
+(**55,87 %**), certificando el nivel **Oro** con **+3,87 puntos** de margen y
+respetando todos los límites de memoria y cómputo.
+
 ## Resumen comparativo global
 
-| Experimento | Modelo | Parámetros | Pesos `.espdl` | MACs | Pico RAM | Float | Int8 (sim) | Score |
-|---|---|---:|---:|---:|---:|---:|---:|---:|
-| 0 | `baseline_resnet56` | 859.492 | 949,0 KB | 125,75 M | 48,0 KB | — | 71,83 % | — |
-| 1 | `bronce` | 27.076 | 45,5 KB | 2,62 M | 32,0 KB | 55,52 % | 53,39 % | 0,0344 |
-| 2 | `oro` | 5.388 | 17,1 KB | 0,50 M | 16,0 KB | 31,87 % | 30,72 % | 0,0110 |
-| 3 | `oro_capaz` | 32.986 | 58,8 KB | 1,04 M | 14,0 KB | 52,56 % | 46,27 % | 0,0351 |
-| 4 | `oro_capaz_qat` (30 ép.) | 32.986 | 59,2 KB | 1,04 M | 14,0 KB | 50,80 % | **51,98 %** | 0,0353 |
-| 5 | `oro_capaz_qat50` (50 ép.) | 32.986 | 59,2 KB | 1,04 M | 14,0 KB | 50,92 % | 51,60 % | 0,0353 |
-| 6 | `plata` | 14.288 | 31,0 KB | 1,26 M | 24,0 KB | 48,61 % | 44,56 % | 0,0213 |
+| Experimento | Modelo | Parámetros | Pesos `.espdl` | MACs | Pico RAM | Float | Int8 (sim) | Nivel | Score |
+|---|---|---:|---:|---:|---:|---:|---:|---|---:|
+| 0 | `baseline_resnet56` | 859.492 | 949,0 KB | 125,75 M | 48,0 KB | — | 71,83 % | — | — |
+| 1 | `bronce` | 27.076 | 45,5 KB | 2,62 M | 32,0 KB | 55,52 % | 53,39 % | — | 0,0344 |
+| 2 | `oro` | 5.388 | 17,1 KB | 0,50 M | 16,0 KB | 31,87 % | 30,72 % | — | 0,0110 |
+| 3 | `oro_capaz` | 32.986 | 58,8 KB | 1,04 M | 14,0 KB | 52,56 % | 46,27 % | — | 0,0351 |
+| 4 | `oro_capaz_qat` (30 ép.) | 32.986 | 59,2 KB | 1,04 M | 14,0 KB | 50,80 % | 51,98 % | — | 0,0353 |
+| 5 | `oro_capaz_qat50` (50 ép.) | 32.986 | 59,2 KB | 1,04 M | 14,0 KB | 50,92 % | 51,60 % | — | 0,0353 |
+| 6 | `plata` | 14.288 | 31,0 KB | 1,26 M | 24,0 KB | 48,61 % | 44,56 % | — | 0,0213 |
+| 7a | `oro_v2` (PTQ) | 36.710 | 62,9 KB | 1,22 M | 14,0 KB | 56,67 % | 51,80 % | — | 0,0380 |
+| 7b | `oro_v2_qat` (QAT 30 ép.) | 36.710 | 63,3 KB | 1,22 M | 14,0 KB | 55,37 % | **55,87 %** | **Oro** | 0,0382 |
 
 ## Conclusiones generales
 
 1. **Presupuesto de memoria vs. capacidad:** reducir canales tempranos a 32×32
-   controla el pico de activaciones (14–24 KB), mientras que concentrar canales
-   tras los *downsamplings* (`candidato_oro_capaz`) permite llegar a ~52,5 %
-   float dentro de 64 KB y 2 M MACs. En cambio, modelos muy pequeños como
-   `candidato_oro` (5,4 K) o `candidato_plata` (14,3 K) quedan lejos de las
-   metas de accuracy de sus respectivos niveles.
+   (`stem=7`) controla el pico de activaciones en 14,0 KB, mientras que
+   concentrar canales tras los *downsamplings* (`7→20→40→68`, `head=128`)
+   permite alcanzar 56,67 % float dentro de 64 KB y 2 M MACs.
 2. **Cuantización en ESP32-S3 (`esp-ppq`):** al usar cuantización simétrica int8
    por tensor con escala potencia de 2 (`2^k`), las capas *depthwise
-   separable* sufren caídas importantes bajo PTQ (hasta 6,29 puntos en
-   `oro_capaz` y 4,05 puntos en `plata`).
-3. **Impacto de QAT:** el entrenamiento consciente de cuantización alineado con
-   `ESPDL_S3_INT8` (`qat.py`) recuperó **+5,71 puntos** de accuracy int8 en
-   `oro_capaz_qat` (46,27 % → **51,98 %**), quedando a sólo 0,02 % del nivel Oro.
+   separable* sufren caídas de 4–6 puntos bajo PTQ.
+3. **Impacto decisivo de QAT:** el entrenamiento consciente de cuantización
+   alineado con `ESPDL_S3_INT8` (`qat.py`) recuperó +5,71 puntos en
+   `oro_capaz_qat` (51,98 %) y +4,07 puntos en `oro_v2_qat` (**55,87 %**),
+   permitiendo certificar el nivel **Oro** con amplio margen.
 
 ## Comandos reproducibles
 
 ```bash
-# Entrenar y evaluar candidato_plata (modo completo oficial).
-uv run python campania.py --modo completo --epocas 200 --niveles plata
+# Entrenar candidato_oro_v2 (FP32 + KD) y evaluar PTQ.
+uv run python entrenar.py candidato_oro_v2 --epocas 200 --bs 128 --seed 0 \
+  --teacher baseline_resnet56.pth --nombre oro_v2 --salidas salidas/campania
+PYTHONHASHSEED=0 uv run python evaluar.py salidas/campania/oro_v2.onnx \
+  --json salidas/campania/oro_v2.metricas.json --device cpu
 
-# Evaluación oficial del ONNX ya entrenado, sin repetir entrenamiento.
-uv run python campania.py --modo completo --solo-evaluar --niveles plata oro_capaz
-
-# Fine-tuning QAT desde oro_capaz.pth y evaluación oficial.
-uv run python entrenar.py candidato_oro_capaz --resume salidas/campania/oro_capaz.pth \
+# Fine-tuning QAT desde oro_v2.pth y evaluación oficial (certifica Oro).
+uv run python entrenar.py candidato_oro_v2 --resume salidas/campania/oro_v2.pth \
   --qat --epocas 30 --lr 0.002 --wd 1e-4 --teacher baseline_resnet56.pth \
-  --nombre oro_capaz_qat --salidas salidas/campania
-PYTHONHASHSEED=0 uv run python evaluar.py salidas/campania/oro_capaz_qat.onnx \
-  --json salidas/campania/oro_capaz_qat.metricas.json --device cpu
+  --nombre oro_v2_qat --salidas salidas/campania
+PYTHONHASHSEED=0 uv run python evaluar.py salidas/campania/oro_v2_qat.onnx \
+  --json salidas/campania/oro_v2_qat.metricas.json --device cpu
 ```
