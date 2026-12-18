@@ -473,6 +473,63 @@ mejor candidata para Plata.
 - No se evaluó en test porque no superó al checkpoint ya seleccionado en
   validación; no cuenta como resultado oficial.
 
+## Experimento 17 — `resnet20_10_24_40` (ResNet-20 angosta + KD — **Cumple Bronce**)
+
+> No confundir con el experimento 1 (`candidato_bronce`, red `dws`), que no
+> acreditó ningún nivel. Este es el modelo con el que se acreditó Bronce.
+
+### Arquitectura
+
+- ResNet-20 de He et al. para CIFAR (`resnet_cifar(3, anchos=(10, 24, 40))`):
+  stem 3×3 de 10 canales con `stride=1`, tres etapas `basic` de 3 bloques cada
+  una con 10→24→40 canales y downsampling en las etapas 2 y 3; sin cabeza 1×1.
+- 120.726 parámetros PyTorch (120.208 en ONNX).
+- Los 10 canales a 32×32 salen del presupuesto de activaciones: dentro de un
+  bloque residual conviven tres tensores int8 de 32×32×10 = 30.720 B, por
+  debajo de 32.768 B. Con 11 canales serían 33.792 B y no entraría. El pico
+  medido (30,0 KB, en `features.1/c2`) coincide con esa cuenta.
+- Antes de entrenar se exportó y midió el `.espdl` de variantes de ancho:
+  (10, 24, 40) entra en 160 KB; (10, 20, 48) y (10, 32, 40) rondan 186 KB.
+
+### Entrenamiento
+
+- 300 épocas, batch 128, semilla 0, KD desde `baseline_resnet56.pth`
+  (`alpha=0,9`, `T=4`), SGD nesterov con OneCycleLR, crop + flip.
+- Entrenado en CPU (Linux), ~145 s por época.
+- Se usó la versión original de `entrenar.py` del curso, que guarda el modelo
+  de la **última** época. La versión actual de este repositorio guarda el
+  checkpoint de mejor validación, por lo que reentrenar con ella puede dar un
+  resultado algo distinto.
+- Se entrenaron dos semillas y se eligió por validación, sin mirar test:
+  semilla 0 con 65,62 % int8 en validación (512 imágenes para calibrar y 4.488
+  para medir) contra 65,31 % de la semilla 1. El test se corrió una sola vez,
+  sobre el modelo elegido.
+
+### Resultados oficiales
+
+| Métrica | Resultado | Meta Bronce |
+|---|---:|---:|
+| Pesos `.espdl` | 159,1 KB (162.960 B) | ≤160 KB |
+| MACs | 18,28 M | ≤30 M |
+| Pico de activaciones | 30,0 KB | ≤32 KB |
+| Accuracy float | 65,33 % | — |
+| Accuracy int8 | **64,46 %** | ≥63 % |
+| Nivel cumplido | **Bronce** | Bronce |
+| Score | 0,1565 | menor es mejor |
+
+Los archivos de esta corrida están en `resultados/bronce/`
+(`bronce_300ep.onnx`, `.pth`, `.log.json` y `bronce_300ep_test.json`, que es la
+salida de `evaluar.py`).
+
+### Interpretación
+
+Una ResNet clásica angosta, sin downsampling temprano y con KD, acredita
+Bronce con 1,46 puntos de margen en accuracy. Los bloques `basic` son robustos
+a la cuantización PoT int8 sin QAT: pierden sólo 0,87 puntos (65,33 % →
+64,46 %), contra las caídas de 4 a 6 puntos de las redes `dws`. El límite que
+manda es la memoria: el `.espdl` queda a 0,9 KB del máximo y el pico a 2 KB.
+Cerca del 68 % de los parámetros están en la tercera etapa (40 canales a 8×8).
+
 ## Resumen comparativo global
 
 | Experimento | Modelo | Parámetros | Pesos `.espdl` | MACs | Pico RAM | Float | Int8 (sim) | Nivel | Score |
@@ -494,6 +551,7 @@ mejor candidata para Plata.
 | 13 | `plata_v2_ft_qat` | 95.294 | 124,2 KB | 6,01 M | 21,0 KB | 61,64 % | 61,40 % | — | 0,0894 |
 | 14 | `plata_v2_qat50` | 95.294 | 123,6 KB | 6,01 M | 21,0 KB | 61,34 % | 61,32 % | — | 0,0890 |
 | 15 | `plata_v3` | 99.314 | 127,9 KB | 5,62 M | 20,5 KB | 60,50 % | 59,94 % | — | 0,0898 |
+| 17 | `resnet20_10_24_40` (`bronce_300ep`) | 120.208 | 159,1 KB | 18,28 M | 30,0 KB | 65,33 % | **64,46 %** | **Bronce** | 0,1565 |
 
 ## Conclusiones generales
 
@@ -513,6 +571,9 @@ mejor candidata para Plata.
    Plata evaluados oficialmente es 61,60 % (`plata_v2_qat`), 0,40 puntos bajo
    el umbral. `plata_v3` no mejoró la accuracy y agotó casi todo el presupuesto
    de flash.
+5. **Bronce acreditado:** la ResNet-20 angosta `resnet20_10_24_40` con KD
+   (300 épocas) logró 64,46 % int8 con 159,1 KB, 18,28 M MACs y 30 KB de pico.
+   Las redes residuales `basic` toleran bien la cuantización sin QAT.
 
 ## Comandos reproducibles
 
@@ -529,4 +590,13 @@ uv run python entrenar.py candidato_oro_v2 --resume salidas/campania/oro_v2.pth 
   --nombre oro_v2_qat --salidas salidas/campania
 PYTHONHASHSEED=0 uv run python evaluar.py salidas/campania/oro_v2_qat.onnx \
   --json salidas/campania/oro_v2_qat.metricas.json --device cpu
+```
+
+```bash
+# Bronce: ResNet-20 (10, 24, 40) + KD, 300 épocas (experimento 17).
+uv run python entrenar.py resnet20_10_24_40 --epocas 300 --bs 128 --seed 0 \
+  --teacher baseline_resnet56.pth --nombre bronce_300ep
+# Volver a medir el modelo entregado (usa el test; resultado en salidas/).
+PYTHONHASHSEED=0 uv run python evaluar.py resultados/bronce/bronce_300ep.onnx \
+  --json salidas/bronce_300ep_recheck.json --device cpu
 ```

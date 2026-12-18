@@ -106,6 +106,8 @@ CONFIGS: dict[str, dict] = {
     # Baseline provisto (y teacher para KD).
     "resnet56": resnet_cifar(9),
     "resnet20": resnet_cifar(3),
+    # Bronce entregado: ResNet-20 con anchos (10, 24, 40), KD desde resnet56, 300 épocas.
+    "resnet20_10_24_40": resnet_cifar(3, anchos=(10, 24, 40)),
     # Punto de partida para la campaña de compresión. No son modelos
     # "certificados": cada uno debe pasar por evaluar.py para comprobar la
     # métrica int8 oficial. Los canales tempranos se mantienen bajos porque

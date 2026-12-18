@@ -1,0 +1,16 @@
+{
+  "modelo": "bronce_300ep.onnx",
+  "parametros": 120208,
+  "macs": 18282400,
+  "pico_activaciones_bytes": 30720,
+  "pico_en": "Conv /features/features.1/c2/c2.0/Conv",
+  "pesos_bytes": 162960,
+  "acc_int8": 0.6446,
+  "acc_float": 0.6533,
+  "niveles": [
+    "Bronce"
+  ],
+  "nivel": "Bronce",
+  "compite": true,
+  "score": 0.15653922200888876
+}
